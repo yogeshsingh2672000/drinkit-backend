@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { validate } from '../../middleware/validate';
 import { requireAuth, requireRole } from '../../middleware/auth';
-import { paginationSchema } from '../../lib/pagination';
+import { validatePaginationByRole } from '../../lib/pagination';
 import { adminController } from './admin.controller';
 import {
   createStoreSchema,
@@ -28,7 +28,7 @@ adminRouter.use(requireAuth);
 adminRouter.get(
   '/stores',
   requireRole('admin', 'store_manager'),
-  validate({ query: paginationSchema }),
+  validatePaginationByRole,
   adminController.listStores,
 );
 adminRouter.post(
@@ -90,7 +90,7 @@ adminRouter.post(
 adminRouter.get(
   '/users',
   requireRole('admin'),
-  validate({ query: paginationSchema }),
+  validatePaginationByRole,
   adminController.listUsers,
 );
 adminRouter.patch(
