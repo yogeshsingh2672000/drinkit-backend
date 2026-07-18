@@ -16,37 +16,63 @@ export const MAX_LIMIT_BY_ROLE: Record<Role, number> = {
 /** Cap applied to public / unauthenticated listing endpoints. */
 const PUBLIC_MAX_LIMIT = MAX_LIMIT_BY_ROLE.customer;
 
-/** Builds a page/limit schema whose `limit` is capped at `maxLimit`. */
-export function paginationSchemaWithMax(maxLimit: number) {
-  return z.object({
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(maxLimit).default(20),
-  });
-}
-
 /**
- * Default pagination schema (public/customer cap). Public listing endpoints
- * (products, stores) extend this; admin list routes use
- * `validatePaginationByRole` so the cap follows the caller's role instead.
+ * Base page/limit schema. `limit` has NO upper bound here on purpose — the
+ * per-role cap is applied by CLAMPING (not rejecting) in
+ * `validatePaginationByRole`. Genuinely malformed input (non-numeric, `< 1`)
+ * is still rejected with a 400.
  */
-export const paginationSchema = paginationSchemaWithMax(PUBLIC_MAX_LIMIT);
+export const paginationSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).default(20),
+});
 
 export type Pagination = z.infer<typeof paginationSchema>;
 
+/** Minimal shape of the per-request logger pino-http attaches as `req.log`. */
+type RequestLogger = { warn(obj: unknown, msg?: string): void };
+
+/** The max page size a caller may have, from their role (public cap if anon). */
+function maxLimitForRole(role: Role | undefined): number {
+  return role ? MAX_LIMIT_BY_ROLE[role] : PUBLIC_MAX_LIMIT;
+}
+
 /**
- * Validates `page`/`limit` using a max page size that depends on the
- * authenticated user's role (falls back to the public cap when
- * unauthenticated), then stores the parsed values on
- * `res.locals.validated.query` — same convention as `validate`. An
- * out-of-range limit throws a ZodError, which the central handler turns
- * into the usual 400 VALIDATION_ERROR.
+ * Resolves `page`/`limit` and applies the caller's role cap. Instead of
+ * rejecting an over-large `limit`, it CLAMPS to the role's max and logs a
+ * warning (with user + request context) so a developer can review whether the
+ * oversized request was benign or abuse. The resolved values are merged into
+ * `res.locals.validated.query`, preserving any filters a prior `validate()`
+ * already parsed there.
  */
 export const validatePaginationByRole: RequestHandler = (req, res, next) => {
-  const role = req.user?.role;
-  const maxLimit = role ? MAX_LIMIT_BY_ROLE[role] : PUBLIC_MAX_LIMIT;
-  const query = paginationSchemaWithMax(maxLimit).parse(req.query);
-  const existing = (res.locals.validated ?? {}) as Record<string, unknown>;
-  res.locals.validated = { ...existing, query };
+  const { page, limit: requestedLimit } = paginationSchema.parse(req.query);
+  const maxLimit = maxLimitForRole(req.user?.role);
+  const limit = Math.min(requestedLimit, maxLimit);
+
+  if (requestedLimit > maxLimit) {
+    const detail = {
+      event: 'pagination_limit_clamped',
+      userId: req.user?.id ?? null,
+      role: req.user?.role ?? 'anonymous',
+      method: req.method,
+      path: req.originalUrl,
+      requestedLimit,
+      appliedLimit: limit,
+      roleCap: maxLimit,
+    };
+    const msg = `Pagination limit clamped: requested ${requestedLimit}, returned ${limit} (role cap ${maxLimit})`;
+    const log = (req as unknown as { log?: RequestLogger }).log;
+    if (log) {
+      log.warn(detail, msg);
+    } else {
+      // eslint-disable-next-line no-console
+      console.warn(`[pagination] ${msg}`, detail);
+    }
+  }
+
+  const existing = (res.locals.validated ?? {}) as { query?: Record<string, unknown> };
+  res.locals.validated = { ...existing, query: { ...(existing.query ?? {}), page, limit } };
   next();
 };
 
