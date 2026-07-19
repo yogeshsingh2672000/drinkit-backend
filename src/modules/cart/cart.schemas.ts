@@ -6,7 +6,7 @@ export const cartStoreQuery = z.object({
 
 export const addItemSchema = z.object({
   storeId: z.number().int().positive(),
-  productId: z.number().int().positive(),
+  offerId: z.number().int().positive(),
   quantity: z.number().int().min(1),
 });
 

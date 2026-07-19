@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { validate } from '../../middleware/validate';
 import { requireAuth, requireRole } from '../../middleware/auth';
+import { uploadImages } from '../../middleware/upload';
 import { validatePaginationByRole } from '../../lib/pagination';
 import { adminController } from './admin.controller';
 import {
@@ -9,10 +10,11 @@ import {
   updateStoreSchema,
   managerStoreParamsSchema,
   addManagerSchema,
-  createProductSchema,
-  productIdParamsSchema,
-  updateProductSchema,
-  updateStockSchema,
+  listCatalogAdminQuerySchema,
+  createCatalogProductSchema,
+  updateCatalogProductSchema,
+  catalogIdParamsSchema,
+  catalogImageParamsSchema,
   createCategorySchema,
   userIdParamsSchema,
   updateUserRoleSchema,
@@ -52,27 +54,52 @@ adminRouter.post(
   adminController.addManager,
 );
 
-/* ------------------------------- Products ------------------------------ */
+/* --------------------------- Catalog products -------------------------- */
+// The canonical catalog is curated by admins only. Store managers attach their
+// price/stock via Offers (see the /offers router).
 
+adminRouter.get(
+  '/catalog',
+  requireRole('admin'),
+  validate({ query: listCatalogAdminQuerySchema }),
+  validatePaginationByRole,
+  adminController.listCatalog,
+);
 adminRouter.post(
-  '/products',
-  validate({ body: createProductSchema }),
-  adminController.createProduct,
+  '/catalog',
+  requireRole('admin'),
+  validate({ body: createCatalogProductSchema }),
+  adminController.createCatalogProduct,
 );
 adminRouter.patch(
-  '/products/:id',
-  validate({ params: productIdParamsSchema, body: updateProductSchema }),
-  adminController.updateProduct,
-);
-adminRouter.patch(
-  '/products/:id/stock',
-  validate({ params: productIdParamsSchema, body: updateStockSchema }),
-  adminController.updateProductStock,
+  '/catalog/:id',
+  requireRole('admin'),
+  validate({ params: catalogIdParamsSchema, body: updateCatalogProductSchema }),
+  adminController.updateCatalogProduct,
 );
 adminRouter.delete(
-  '/products/:id',
-  validate({ params: productIdParamsSchema }),
-  adminController.deleteProduct,
+  '/catalog/:id',
+  requireRole('admin'),
+  validate({ params: catalogIdParamsSchema }),
+  adminController.deleteCatalogProduct,
+);
+
+/* --------------------------- Catalog images ---------------------------- */
+// multipart/form-data, field "images" (1..5). uploadImages runs before validate
+// so req.files is populated; validate checks the :id param.
+
+adminRouter.post(
+  '/catalog/:id/images',
+  requireRole('admin'),
+  uploadImages,
+  validate({ params: catalogIdParamsSchema }),
+  adminController.addCatalogImages,
+);
+adminRouter.delete(
+  '/catalog/:id/images/:imageId',
+  requireRole('admin'),
+  validate({ params: catalogImageParamsSchema }),
+  adminController.deleteCatalogImage,
 );
 
 /* ------------------------------ Categories ----------------------------- */

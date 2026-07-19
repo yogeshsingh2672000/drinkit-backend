@@ -9,6 +9,7 @@ export const cartRouter = Router();
 // All cart routes are customer-scoped and require authentication.
 cartRouter.use(requireAuth);
 
+cartRouter.get('/summary', cartController.summary);
 cartRouter.get('/', validate({ query: cartStoreQuery }), cartController.get);
 cartRouter.post('/items', validate({ body: addItemSchema }), cartController.addItem);
 cartRouter.patch(

@@ -14,20 +14,37 @@ enum Role {
   admin
 }
 
+enum OrderStatus {
+  placed
+  confirmed
+  out_for_delivery
+  delivered
+  cancelled
+}
+
+enum PaymentMethod {
+  cod
+  mock_online
+}
+
 model User {
-  id           Int      @id @default(autoincrement())
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  fullName     String   @map("full_name")
-  phone        String?
-  role         Role     @default(customer)
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id            Int       @id @default(autoincrement())
+  email         String    @unique
+  passwordHash  String    @map("password_hash")
+  fullName      String    @map("full_name")
+  phone         String?
+  role          Role      @default(customer)
+  isActive      Boolean   @default(true) @map("is_active")
+  dateOfBirth   DateTime? @map("date_of_birth") @db.Date
+  ageVerifiedAt DateTime? @map("age_verified_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
   carts         Cart[]
   managedStores StoreManager[]
   refreshTokens RefreshToken[]
+  orders        Order[]
+  reviews       Review[]
 
   @@map("users")
 }
@@ -43,9 +60,10 @@ model Store {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  products Product[]
+  offers   Offer[]
   carts    Cart[]
   managers StoreManager[]
+  orders   Order[]
 
   @@map("stores")
 }
@@ -61,37 +79,88 @@ model StoreManager {
 }
 
 model Category {
-  id       Int       @id @default(autoincrement())
-  name     String
-  slug     String    @unique
-  products Product[]
+  id              Int              @id @default(autoincrement())
+  name            String
+  slug            String           @unique
+  catalogProducts CatalogProduct[]
 
   @@map("categories")
 }
 
-model Product {
-  id          Int      @id @default(autoincrement())
-  storeId     Int      @map("store_id")
-  categoryId  Int?     @map("category_id")
+/// The canonical drink (brand/name/attributes/images/rating). Sellers attach
+/// their own price+stock via Offer. Aggregate fields (avgRating, minPriceCents,
+/// ...) are denormalized so the cross-store browse can sort without raw SQL —
+/// kept fresh by lib/catalogAggregates.recalcCatalogAggregates().
+model CatalogProduct {
+  id          Int     @id @default(autoincrement())
   name        String
+  slug        String  @unique
   description String?
-  imageUrl    String?  @map("image_url")
-  priceCents  Int      @map("price_cents")
-  currency    String   @default("USD")
-  stockQty    Int      @default(0) @map("stock_qty")
-  isAvailable Boolean  @default(true) @map("is_available")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  brand       String?
+  abv         Float?
+  volumeMl    Int?    @map("volume_ml")
+  categoryId  Int?    @map("category_id")
 
-  store     Store      @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  category  Category?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  cartItems CartItem[]
+  avgRating     Float @default(0) @map("avg_rating")
+  ratingCount   Int   @default(0) @map("rating_count")
+  minPriceCents Int?  @map("min_price_cents")
+  offerCount    Int   @default(0) @map("offer_count")
 
-  @@index([storeId, isAvailable])
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  category   Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  images     CatalogProductImage[]
+  offers     Offer[]
+  reviews    Review[]
+  orderItems OrderItem[]
+
   @@index([categoryId])
-  @@index([storeId, priceCents])
   @@index([name])
-  @@map("products")
+  @@index([isActive, avgRating])
+  @@index([isActive, minPriceCents])
+  @@index([isActive, createdAt])
+  @@map("catalog_products")
+}
+
+model CatalogProductImage {
+  id               Int      @id @default(autoincrement())
+  catalogProductId Int      @map("catalog_product_id")
+  url              String
+  publicId         String   @map("public_id")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  catalogProduct CatalogProduct @relation(fields: [catalogProductId], references: [id], onDelete: Cascade)
+
+  @@index([catalogProductId, sortOrder])
+  @@map("catalog_product_images")
+}
+
+/// A seller's listing of a catalog product: their price, stock, availability.
+model Offer {
+  id               Int      @id @default(autoincrement())
+  catalogProductId Int      @map("catalog_product_id")
+  storeId          Int      @map("store_id")
+  priceCents       Int      @map("price_cents")
+  currency         String   @default("INR")
+  stockQty         Int      @default(0) @map("stock_qty")
+  isAvailable      Boolean  @default(true) @map("is_available")
+  sku              String?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  catalogProduct CatalogProduct @relation(fields: [catalogProductId], references: [id], onDelete: Cascade)
+  store          Store          @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+
+  @@unique([catalogProductId, storeId])
+  @@index([storeId, isAvailable])
+  @@index([storeId, priceCents])
+  @@index([catalogProductId, isAvailable, priceCents])
+  @@map("offers")
 }
 
 model Cart {
@@ -112,16 +181,89 @@ model Cart {
 model CartItem {
   id        Int      @id @default(autoincrement())
   cartId    Int      @map("cart_id")
-  productId Int      @map("product_id")
+  offerId   Int      @map("offer_id")
   quantity  Int
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cart  Cart  @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
 
-  @@unique([cartId, productId])
+  @@unique([cartId, offerId])
   @@map("cart_items")
+}
+
+model Order {
+  id            Int           @id @default(autoincrement())
+  userId        Int           @map("user_id")
+  storeId       Int           @map("store_id")
+  status        OrderStatus   @default(placed)
+  paymentMethod PaymentMethod @default(cod) @map("payment_method")
+
+  subtotalCents    Int    @map("subtotal_cents")
+  deliveryFeeCents Int    @default(0) @map("delivery_fee_cents")
+  taxCents         Int    @default(0) @map("tax_cents")
+  totalCents       Int    @map("total_cents")
+  currency         String @default("INR")
+
+  storeName    String  @map("store_name")
+  contactName  String? @map("contact_name")
+  contactPhone String? @map("contact_phone")
+  addressLine  String? @map("address_line")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user  User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  store Store       @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  items OrderItem[]
+
+  @@index([userId, createdAt])
+  @@index([storeId, status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id      Int @id @default(autoincrement())
+  orderId Int @map("order_id")
+
+  // Soft links (kept for "buy again" + review gating while they exist).
+  offerId          Int? @map("offer_id")
+  catalogProductId Int? @map("catalog_product_id")
+
+  // Immutable snapshots — survive offer/catalog deletion.
+  productName    String  @map("product_name")
+  brand          String?
+  imageUrl       String? @map("image_url")
+  unitPriceCents Int     @map("unit_price_cents")
+  quantity       Int
+  lineTotalCents Int     @map("line_total_cents")
+  currency       String  @default("INR")
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  offer          Offer?          @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  catalogProduct CatalogProduct? @relation(fields: [catalogProductId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([catalogProductId])
+  @@map("order_items")
+}
+
+model Review {
+  id               Int      @id @default(autoincrement())
+  catalogProductId Int      @map("catalog_product_id")
+  userId           Int      @map("user_id")
+  rating           Int
+  comment          String?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  catalogProduct CatalogProduct @relation(fields: [catalogProductId], references: [id], onDelete: Cascade)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([catalogProductId, userId])
+  @@index([catalogProductId, createdAt])
+  @@map("reviews")
 }
 
 model RefreshToken {

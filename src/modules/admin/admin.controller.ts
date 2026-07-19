@@ -7,10 +7,11 @@ import type {
   UpdateStoreInput,
   ManagerStoreParams,
   AddManagerInput,
-  CreateProductInput,
-  ProductIdParams,
-  UpdateProductInput,
-  UpdateStockInput,
+  ListCatalogAdminQuery,
+  CreateCatalogProductInput,
+  UpdateCatalogProductInput,
+  CatalogIdParams,
+  CatalogImageParams,
   CreateCategoryInput,
   UserIdParams,
   UpdateUserRoleInput,
@@ -47,32 +48,42 @@ export const adminController = {
     res.json(await adminService.addManager(params.storeId, body.userId));
   },
 
-  /* ----------------------------- Products ---------------------------- */
+  /* ------------------------- Catalog products ------------------------ */
 
-  async createProduct(req: Request, res: Response) {
-    const { body } = res.locals.validated as { body: CreateProductInput };
-    res.status(201).json(await adminService.createProduct(req.user!, body));
+  async listCatalog(_req: Request, res: Response) {
+    const { query } = res.locals.validated as { query: ListCatalogAdminQuery };
+    res.json(await adminService.listCatalog(query));
   },
 
-  async updateProduct(req: Request, res: Response) {
+  async createCatalogProduct(_req: Request, res: Response) {
+    const { body } = res.locals.validated as { body: CreateCatalogProductInput };
+    res.status(201).json(await adminService.createCatalogProduct(body));
+  },
+
+  async updateCatalogProduct(_req: Request, res: Response) {
     const { params, body } = res.locals.validated as {
-      params: ProductIdParams;
-      body: UpdateProductInput;
+      params: CatalogIdParams;
+      body: UpdateCatalogProductInput;
     };
-    res.json(await adminService.updateProduct(req.user!, params.id, body));
+    res.json(await adminService.updateCatalogProduct(params.id, body));
   },
 
-  async updateProductStock(req: Request, res: Response) {
-    const { params, body } = res.locals.validated as {
-      params: ProductIdParams;
-      body: UpdateStockInput;
-    };
-    res.json(await adminService.updateProductStock(req.user!, params.id, body.stockQty));
+  async deleteCatalogProduct(_req: Request, res: Response) {
+    const { params } = res.locals.validated as { params: CatalogIdParams };
+    res.json(await adminService.deleteCatalogProduct(params.id));
   },
 
-  async deleteProduct(req: Request, res: Response) {
-    const { params } = res.locals.validated as { params: ProductIdParams };
-    res.json(await adminService.deleteProduct(req.user!, params.id));
+  /* --------------------------- Catalog images ------------------------ */
+
+  async addCatalogImages(req: Request, res: Response) {
+    const { params } = res.locals.validated as { params: CatalogIdParams };
+    const files = req.files as Express.Multer.File[] | undefined;
+    res.status(201).json(await adminService.addCatalogImages(params.id, files));
+  },
+
+  async deleteCatalogImage(_req: Request, res: Response) {
+    const { params } = res.locals.validated as { params: CatalogImageParams };
+    res.json(await adminService.deleteCatalogImage(params.id, params.imageId));
   },
 
   /* ---------------------------- Categories --------------------------- */

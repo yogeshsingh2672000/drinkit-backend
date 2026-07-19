@@ -8,9 +8,12 @@ import { apiLimiter } from './middleware/rateLimit';
 import { errorHandler } from './middleware/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
 import { storesRouter } from './modules/stores/stores.routes';
-import { productsRouter } from './modules/products/products.routes';
+import { catalogRouter } from './modules/catalog/catalog.routes';
 import { categoriesRouter } from './modules/categories/categories.routes';
 import { cartRouter } from './modules/cart/cart.routes';
+import { offersRouter } from './modules/offers/offers.routes';
+import { ordersRouter } from './modules/orders/orders.routes';
+import { reviewsRouter } from './modules/reviews/reviews.routes';
 import { adminRouter } from './modules/admin/admin.routes';
 
 export function createApp() {
@@ -36,9 +39,12 @@ export function createApp() {
   api.use(apiLimiter);
   api.use('/auth', authRouter);
   api.use('/stores', storesRouter);
-  api.use('/products', productsRouter);
+  api.use('/catalog', catalogRouter);
   api.use('/categories', categoriesRouter);
   api.use('/cart', cartRouter);
+  api.use('/offers', offersRouter);
+  api.use('/orders', ordersRouter);
+  api.use('/reviews', reviewsRouter);
   api.use('/admin', adminRouter);
   app.use('/api/v1', api);
 

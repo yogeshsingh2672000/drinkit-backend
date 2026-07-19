@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { authService } from './auth.service';
-import type { RegisterInput, LoginInput, RefreshInput } from './auth.schemas';
+import type { RegisterInput, LoginInput, RefreshInput, AgeVerificationInput } from './auth.schemas';
 
 export const authController = {
   async register(_req: Request, res: Response) {
@@ -26,5 +26,10 @@ export const authController = {
 
   async me(req: Request, res: Response) {
     res.json(await authService.me(req.user!.id));
+  },
+
+  async ageVerification(req: Request, res: Response) {
+    const { body } = res.locals.validated as { body: AgeVerificationInput };
+    res.json(await authService.setAgeVerification(req.user!.id, body.dateOfBirth));
   },
 };

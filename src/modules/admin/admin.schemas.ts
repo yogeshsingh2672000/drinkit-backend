@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationSchema } from '../../lib/pagination';
 
 /* ------------------------------- Stores ------------------------------- */
 
@@ -32,37 +33,45 @@ export const addManagerSchema = z.object({
   userId: z.number().int().positive(),
 });
 
-/* ------------------------------ Products ------------------------------ */
+/* --------------------------- Catalog products -------------------------- */
 
-export const createProductSchema = z.object({
-  storeId: z.number().int().positive(),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().max(2000).optional(),
-  imageUrl: z.string().max(500).optional(),
-  priceCents: z.number().int().min(0),
-  currency: z.string().trim().min(1).max(10).default('USD'),
-  stockQty: z.number().int().min(0).default(0),
-  categoryId: z.number().int().positive().optional(),
-  isAvailable: z.boolean().default(true),
+export const listCatalogAdminQuerySchema = paginationSchema.extend({
+  search: z.string().trim().min(1).optional(),
+  includeInactive: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
 });
 
-export const productIdParamsSchema = z.object({
+export const createCatalogProductSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  slug: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(2000).optional(),
+  brand: z.string().trim().max(120).optional(),
+  abv: z.number().min(0).max(100).optional(),
+  volumeMl: z.number().int().min(0).optional(),
+  categoryId: z.number().int().positive().optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const updateCatalogProductSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  slug: z.string().trim().min(1).max(200).optional(),
+  description: z.string().max(2000).nullable().optional(),
+  brand: z.string().trim().max(120).nullable().optional(),
+  abv: z.number().min(0).max(100).nullable().optional(),
+  volumeMl: z.number().int().min(0).nullable().optional(),
+  categoryId: z.number().int().positive().nullable().optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const catalogIdParamsSchema = z.object({
   id: z.coerce.number().int().positive(),
 });
 
-export const updateProductSchema = z.object({
-  name: z.string().trim().min(1).max(200).optional(),
-  description: z.string().max(2000).optional(),
-  imageUrl: z.string().max(500).optional(),
-  priceCents: z.number().int().min(0).optional(),
-  currency: z.string().trim().min(1).max(10).optional(),
-  stockQty: z.number().int().min(0).optional(),
-  categoryId: z.number().int().positive().optional(),
-  isAvailable: z.boolean().optional(),
-});
-
-export const updateStockSchema = z.object({
-  stockQty: z.number().int().min(0),
+export const catalogImageParamsSchema = z.object({
+  id: z.coerce.number().int().positive(),
+  imageId: z.coerce.number().int().positive(),
 });
 
 /* ----------------------------- Categories ----------------------------- */
@@ -89,10 +98,11 @@ export type StoreIdParams = z.infer<typeof storeIdParamsSchema>;
 export type UpdateStoreInput = z.infer<typeof updateStoreSchema>;
 export type ManagerStoreParams = z.infer<typeof managerStoreParamsSchema>;
 export type AddManagerInput = z.infer<typeof addManagerSchema>;
-export type CreateProductInput = z.infer<typeof createProductSchema>;
-export type ProductIdParams = z.infer<typeof productIdParamsSchema>;
-export type UpdateProductInput = z.infer<typeof updateProductSchema>;
-export type UpdateStockInput = z.infer<typeof updateStockSchema>;
+export type ListCatalogAdminQuery = z.infer<typeof listCatalogAdminQuerySchema>;
+export type CreateCatalogProductInput = z.infer<typeof createCatalogProductSchema>;
+export type UpdateCatalogProductInput = z.infer<typeof updateCatalogProductSchema>;
+export type CatalogIdParams = z.infer<typeof catalogIdParamsSchema>;
+export type CatalogImageParams = z.infer<typeof catalogImageParamsSchema>;
 export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
 export type UserIdParams = z.infer<typeof userIdParamsSchema>;
 export type UpdateUserRoleInput = z.infer<typeof updateUserRoleSchema>;

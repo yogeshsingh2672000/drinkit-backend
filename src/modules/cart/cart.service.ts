@@ -4,7 +4,8 @@ import type { AddItemInput } from './cart.schemas';
 
 interface CartItemView {
   id: number;
-  productId: number;
+  offerId: number;
+  catalogProductId: number;
   name: string;
   imageUrl: string | null;
   priceCents: number;
@@ -20,28 +21,43 @@ interface CartView {
   totalCents: number;
 }
 
+// Cart items join through Offer → CatalogProduct for name/image/price/stock.
+const cartItemInclude = {
+  offer: {
+    include: {
+      catalogProduct: {
+        select: {
+          name: true,
+          images: { orderBy: { sortOrder: 'asc' as const }, take: 1, select: { url: true } },
+        },
+      },
+    },
+  },
+};
+
 export const cartService = {
   /**
    * Builds the full view of a user's cart for a store: line items (joined with
-   * product data), per-line totals, and the cart total. Returns an empty view
-   * when the user has no cart in the store yet.
+   * offer + catalog data), per-line totals, and the cart total. Returns an empty
+   * view when the user has no cart in the store yet.
    */
   async getCartView(userId: number, storeId: number): Promise<CartView> {
     const cart = await prisma.cart.findUnique({
       where: { userId_storeId: { userId, storeId } },
-      include: { items: { include: { product: true } } },
+      include: { items: { include: cartItemInclude, orderBy: { createdAt: 'asc' } } },
     });
     if (!cart) return { id: null, storeId, items: [], totalCents: 0 };
 
     const items: CartItemView[] = cart.items.map((item) => ({
       id: item.id,
-      productId: item.productId,
-      name: item.product.name,
-      imageUrl: item.product.imageUrl,
-      priceCents: item.product.priceCents,
+      offerId: item.offerId,
+      catalogProductId: item.offer.catalogProductId,
+      name: item.offer.catalogProduct.name,
+      imageUrl: item.offer.catalogProduct.images[0]?.url ?? null,
+      priceCents: item.offer.priceCents,
       quantity: item.quantity,
-      lineTotalCents: item.product.priceCents * item.quantity,
-      stockQty: item.product.stockQty,
+      lineTotalCents: item.offer.priceCents * item.quantity,
+      stockQty: item.offer.stockQty,
     }));
     const totalCents = items.reduce((sum, item) => sum + item.lineTotalCents, 0);
 
@@ -49,12 +65,12 @@ export const cartService = {
   },
 
   async addItem(userId: number, input: AddItemInput): Promise<CartView> {
-    const { storeId, productId, quantity } = input;
+    const { storeId, offerId, quantity } = input;
 
-    const product = await prisma.product.findUnique({ where: { id: productId } });
-    if (!product) throw NotFound('Product not found');
-    if (product.storeId !== storeId) throw BadRequest('Product does not belong to this store');
-    if (!product.isAvailable) throw BadRequest('Product is not available');
+    const offer = await prisma.offer.findUnique({ where: { id: offerId } });
+    if (!offer) throw NotFound('Offer not found');
+    if (offer.storeId !== storeId) throw BadRequest('Offer does not belong to this store');
+    if (!offer.isAvailable) throw BadRequest('This item is not available');
 
     // Atomic get-or-create: upsert relies on the (userId, storeId) unique
     // constraint, so concurrent first-time adds can't both insert and error.
@@ -65,14 +81,14 @@ export const cartService = {
     });
 
     const existing = await prisma.cartItem.findUnique({
-      where: { cartId_productId: { cartId: cart.id, productId } },
+      where: { cartId_offerId: { cartId: cart.id, offerId } },
     });
     const newQty = (existing?.quantity ?? 0) + quantity;
-    if (newQty > product.stockQty) throw BadRequest('Not enough stock');
+    if (newQty > offer.stockQty) throw BadRequest('Not enough stock');
 
     await prisma.cartItem.upsert({
-      where: { cartId_productId: { cartId: cart.id, productId } },
-      create: { cartId: cart.id, productId, quantity },
+      where: { cartId_offerId: { cartId: cart.id, offerId } },
+      create: { cartId: cart.id, offerId, quantity },
       update: { quantity: newQty },
     });
 
@@ -82,11 +98,11 @@ export const cartService = {
   async updateItem(userId: number, itemId: number, quantity: number): Promise<CartView> {
     const item = await prisma.cartItem.findUnique({
       where: { id: itemId },
-      include: { cart: true, product: true },
+      include: { cart: true, offer: true },
     });
     // Ownership check: never leak or mutate another user's item.
     if (!item || item.cart.userId !== userId) throw NotFound('Cart item not found');
-    if (quantity > item.product.stockQty) throw BadRequest('Not enough stock');
+    if (quantity > item.offer.stockQty) throw BadRequest('Not enough stock');
 
     await prisma.cartItem.update({ where: { id: itemId }, data: { quantity } });
 
@@ -110,5 +126,24 @@ export const cartService = {
     // deleteMany avoids an error when no cart exists; cascade removes its items.
     await prisma.cart.deleteMany({ where: { userId, storeId } });
     return cartService.getCartView(userId, storeId);
+  },
+
+  /** All of a user's non-empty per-store carts, summarized for the Cart tab. */
+  async listMine(userId: number) {
+    const carts = await prisma.cart.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        store: { select: { name: true } },
+        items: { include: { offer: { select: { priceCents: true } } } },
+      },
+    });
+    return carts
+      .map((c) => {
+        const itemCount = c.items.reduce((n, it) => n + it.quantity, 0);
+        const totalCents = c.items.reduce((s, it) => s + it.offer.priceCents * it.quantity, 0);
+        return { storeId: c.storeId, storeName: c.store.name, itemCount, totalCents };
+      })
+      .filter((c) => c.itemCount > 0);
   },
 };

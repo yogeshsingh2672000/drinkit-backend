@@ -1,15 +1,19 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/db';
 import { assertStoreAccess } from '../../middleware/requireStoreAccess';
-import { NotFound } from '../../lib/errors';
+import { BadRequest, NotFound } from '../../lib/errors';
 import { paginate, buildListResponse } from '../../lib/pagination';
+import { slugify } from '../../lib/slug';
+import { assertCloudinaryConfigured, uploadImageBuffer, destroyImage } from '../../config/cloudinary';
+import { MAX_IMAGES } from '../../middleware/upload';
 import type { Pagination } from '../../lib/pagination';
 import type { Role } from '../../lib/jwt';
 import type {
   CreateStoreInput,
   UpdateStoreInput,
-  CreateProductInput,
-  UpdateProductInput,
+  ListCatalogAdminQuery,
+  CreateCatalogProductInput,
+  UpdateCatalogProductInput,
   CreateCategoryInput,
 } from './admin.schemas';
 
@@ -23,8 +27,45 @@ const publicUserSelect = {
   phone: true,
   role: true,
   isActive: true,
+  dateOfBirth: true,
+  ageVerifiedAt: true,
   createdAt: true,
 } satisfies Prisma.UserSelect;
+
+const catalogAdminInclude = {
+  category: { select: { id: true, name: true, slug: true } },
+  images: { orderBy: { sortOrder: 'asc' as const } },
+} satisfies Prisma.CatalogProductInclude;
+
+function formatCatalogAdmin(
+  p: Prisma.CatalogProductGetPayload<{ include: typeof catalogAdminInclude }>,
+) {
+  return {
+    id: p.id,
+    name: p.name,
+    slug: p.slug,
+    description: p.description,
+    brand: p.brand,
+    abv: p.abv,
+    volumeMl: p.volumeMl,
+    categoryId: p.categoryId,
+    category: p.category,
+    isActive: p.isActive,
+    avgRating: p.avgRating,
+    ratingCount: p.ratingCount,
+    minPriceCents: p.minPriceCents,
+    offerCount: p.offerCount,
+    images: p.images.map((i) => ({ id: i.id, url: i.url, sortOrder: i.sortOrder })),
+  };
+}
+
+async function listImages(catalogProductId: number) {
+  const images = await prisma.catalogProductImage.findMany({
+    where: { catalogProductId },
+    orderBy: { sortOrder: 'asc' },
+  });
+  return { images: images.map((i) => ({ id: i.id, url: i.url, sortOrder: i.sortOrder })) };
+}
 
 export const adminService = {
   /* ------------------------------ Stores ----------------------------- */
@@ -94,57 +135,113 @@ export const adminService = {
     return { success: true };
   },
 
-  /* ----------------------------- Products ---------------------------- */
+  /* ------------------------- Catalog products ------------------------ */
 
-  async createProduct(user: AuthUser, input: CreateProductInput) {
-    await assertStoreAccess(user, input.storeId);
-    return prisma.product.create({
-      data: {
-        storeId: input.storeId,
-        name: input.name,
-        description: input.description,
-        imageUrl: input.imageUrl,
-        priceCents: input.priceCents,
-        currency: input.currency,
-        stockQty: input.stockQty,
-        categoryId: input.categoryId,
-        isAvailable: input.isAvailable,
-      },
-    });
+  async listCatalog({ page, limit, search, includeInactive }: ListCatalogAdminQuery) {
+    const where: Prisma.CatalogProductWhereInput = {};
+    if (!includeInactive) where.isActive = true;
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { brand: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    const { skip, take } = paginate(page, limit);
+    const [rows, total] = await Promise.all([
+      prisma.catalogProduct.findMany({
+        where,
+        orderBy: { name: 'asc' },
+        skip,
+        take,
+        include: catalogAdminInclude,
+      }),
+      prisma.catalogProduct.count({ where }),
+    ]);
+    return buildListResponse(rows.map(formatCatalogAdmin), page, limit, total);
   },
 
-  async updateProduct(user: AuthUser, id: number, input: UpdateProductInput) {
-    const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) throw NotFound('Product not found');
-    await assertStoreAccess(user, product.storeId);
-    return prisma.product.update({
+  async createCatalogProduct(input: CreateCatalogProductInput) {
+    const slug = slugify(input.slug ?? input.name);
+    const p = await prisma.catalogProduct.create({
+      data: {
+        name: input.name,
+        slug,
+        description: input.description ?? null,
+        brand: input.brand ?? null,
+        abv: input.abv ?? null,
+        volumeMl: input.volumeMl ?? null,
+        categoryId: input.categoryId ?? null,
+        isActive: input.isActive,
+      },
+      include: catalogAdminInclude,
+    });
+    return formatCatalogAdmin(p);
+  },
+
+  async updateCatalogProduct(id: number, input: UpdateCatalogProductInput) {
+    const existing = await prisma.catalogProduct.findUnique({ where: { id } });
+    if (!existing) throw NotFound('Product not found');
+    const p = await prisma.catalogProduct.update({
       where: { id },
       data: {
         name: input.name,
+        slug: input.slug ? slugify(input.slug) : undefined,
         description: input.description,
-        imageUrl: input.imageUrl,
-        priceCents: input.priceCents,
-        currency: input.currency,
-        stockQty: input.stockQty,
+        brand: input.brand,
+        abv: input.abv,
+        volumeMl: input.volumeMl,
         categoryId: input.categoryId,
-        isAvailable: input.isAvailable,
+        isActive: input.isActive,
       },
+      include: catalogAdminInclude,
     });
+    return formatCatalogAdmin(p);
   },
 
-  async updateProductStock(user: AuthUser, id: number, stockQty: number) {
-    const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) throw NotFound('Product not found');
-    await assertStoreAccess(user, product.storeId);
-    return prisma.product.update({ where: { id }, data: { stockQty } });
-  },
-
-  async deleteProduct(user: AuthUser, id: number) {
-    const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) throw NotFound('Product not found');
-    await assertStoreAccess(user, product.storeId);
-    await prisma.product.delete({ where: { id } });
+  /** Soft-deactivate: keeps offers/orders/reviews intact, hides from browse. */
+  async deleteCatalogProduct(id: number) {
+    const existing = await prisma.catalogProduct.findUnique({ where: { id } });
+    if (!existing) throw NotFound('Product not found');
+    await prisma.catalogProduct.update({ where: { id }, data: { isActive: false } });
     return { success: true };
+  },
+
+  /* --------------------------- Catalog images ------------------------ */
+
+  async addCatalogImages(catalogProductId: number, files: Express.Multer.File[] | undefined) {
+    assertCloudinaryConfigured();
+    const product = await prisma.catalogProduct.findUnique({
+      where: { id: catalogProductId },
+      include: { images: true },
+    });
+    if (!product) throw NotFound('Product not found');
+    if (!files || files.length === 0) throw BadRequest('No images uploaded');
+    if (product.images.length + files.length > MAX_IMAGES) {
+      throw BadRequest(
+        `A product can have at most ${MAX_IMAGES} images (it currently has ${product.images.length})`,
+      );
+    }
+
+    let sortOrder = product.images.reduce((max, img) => Math.max(max, img.sortOrder), -1) + 1;
+    for (const file of files) {
+      const { url, publicId } = await uploadImageBuffer(file.buffer);
+      await prisma.catalogProductImage.create({
+        data: { catalogProductId, url, publicId, sortOrder: sortOrder++ },
+      });
+    }
+    return listImages(catalogProductId);
+  },
+
+  async deleteCatalogImage(catalogProductId: number, imageId: number) {
+    const image = await prisma.catalogProductImage.findUnique({ where: { id: imageId } });
+    if (!image || image.catalogProductId !== catalogProductId) throw NotFound('Image not found');
+    try {
+      await destroyImage(image.publicId);
+    } catch {
+      // Ignore Cloudinary errors on delete — always remove our DB row.
+    }
+    await prisma.catalogProductImage.delete({ where: { id: imageId } });
+    return listImages(catalogProductId);
   },
 
   /* ---------------------------- Categories --------------------------- */

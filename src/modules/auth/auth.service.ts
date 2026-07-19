@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../../config/db';
 import { hashPassword, verifyPassword } from '../../lib/password';
 import { signAccessToken, signRefreshToken, verifyRefreshToken, Role } from '../../lib/jwt';
-import { Conflict, Unauthorized } from '../../lib/errors';
+import { AppError, BadRequest, Conflict, Unauthorized } from '../../lib/errors';
 import { env } from '../../config/env';
 import type { RegisterInput, LoginInput } from './auth.schemas';
 
@@ -25,10 +25,31 @@ interface UserRow {
   fullName: string;
   phone: string | null;
   role: Role;
+  dateOfBirth?: Date | null;
+  ageVerifiedAt?: Date | null;
 }
 
 function publicUser(u: UserRow) {
-  return { id: u.id, email: u.email, fullName: u.fullName, phone: u.phone, role: u.role };
+  return {
+    id: u.id,
+    email: u.email,
+    fullName: u.fullName,
+    phone: u.phone,
+    role: u.role,
+    dateOfBirth: u.dateOfBirth ? u.dateOfBirth.toISOString().slice(0, 10) : null,
+    ageVerifiedAt: u.ageVerifiedAt ? u.ageVerifiedAt.toISOString() : null,
+  };
+}
+
+/** Legal drinking age enforced by the app's age gate. */
+const MIN_AGE = 21;
+
+function ageFromDob(dob: Date): number {
+  const now = new Date();
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  const monthDelta = now.getUTCMonth() - dob.getUTCMonth();
+  if (monthDelta < 0 || (monthDelta === 0 && now.getUTCDate() < dob.getUTCDate())) age -= 1;
+  return age;
 }
 
 async function issueTokens(userId: number, role: Role) {
@@ -103,6 +124,20 @@ export const authService = {
   async me(userId: number) {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw Unauthorized();
+    return publicUser(user);
+  },
+
+  /** Records the user's DOB and marks them age-verified, or rejects if underage. */
+  async setAgeVerification(userId: number, dateOfBirth: string) {
+    const dob = new Date(`${dateOfBirth}T00:00:00.000Z`);
+    if (Number.isNaN(dob.getTime()) || dob > new Date()) throw BadRequest('Invalid date of birth');
+    if (ageFromDob(dob) < MIN_AGE) {
+      throw new AppError(403, 'UNDERAGE', `You must be at least ${MIN_AGE} years old to use this app`);
+    }
+    const user = await prisma.user.update({
+      where: { id: userId },
+      data: { dateOfBirth: dob, ageVerifiedAt: new Date() },
+    });
     return publicUser(user);
   },
 };

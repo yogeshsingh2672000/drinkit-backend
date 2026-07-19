@@ -8,6 +8,10 @@ export const cartController = {
     res.json(await cartService.getCartView(req.user!.id, query.storeId));
   },
 
+  async summary(req: Request, res: Response) {
+    res.json(await cartService.listMine(req.user!.id));
+  },
+
   async addItem(req: Request, res: Response) {
     const { body } = res.locals.validated as { body: AddItemInput };
     res.json(await cartService.addItem(req.user!.id, body));
