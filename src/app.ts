@@ -7,6 +7,7 @@ import { corsOrigins, env } from './config/env';
 import { apiLimiter } from './middleware/rateLimit';
 import { errorHandler } from './middleware/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
+import { usersRouter } from './modules/users/users.routes';
 import { storesRouter } from './modules/stores/stores.routes';
 import { catalogRouter } from './modules/catalog/catalog.routes';
 import { categoriesRouter } from './modules/categories/categories.routes';
@@ -38,6 +39,7 @@ export function createApp() {
   const api = express.Router();
   api.use(apiLimiter);
   api.use('/auth', authRouter);
+  api.use('/users', usersRouter);
   api.use('/stores', storesRouter);
   api.use('/catalog', catalogRouter);
   api.use('/categories', categoriesRouter);

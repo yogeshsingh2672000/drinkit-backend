@@ -4,14 +4,12 @@ import { assertStoreAccess } from '../../middleware/requireStoreAccess';
 import { AppError, BadRequest, NotFound, Forbidden, Unauthorized } from '../../lib/errors';
 import { paginate, buildListResponse } from '../../lib/pagination';
 import { recalcCatalogAggregates } from '../../lib/catalogAggregates';
+import { computeBill } from '../../lib/pricing';
+import { formatAddressLine } from '../../lib/address';
 import type { Role } from '../../lib/jwt';
 import type { CreateOrderInput, ListOrdersQuery, UpdateOrderStatusInput } from './orders.schemas';
 
 type AuthUser = { id: number; role: Role };
-
-/** Free delivery over ₹500; otherwise a flat ₹49. Taxes are mocked to 0. */
-const FREE_DELIVERY_THRESHOLD_CENTS = 50_000;
-const DELIVERY_FEE_CENTS = 4_900;
 
 type OrderWithItems = Prisma.OrderGetPayload<{ include: { items: true } }>;
 
@@ -120,9 +118,28 @@ export const ordersService = {
         });
       }
 
-      const deliveryFeeCents = subtotalCents >= FREE_DELIVERY_THRESHOLD_CENTS ? 0 : DELIVERY_FEE_CENTS;
-      const taxCents = 0;
-      const totalCents = subtotalCents + deliveryFeeCents + taxCents;
+      // Resolve delivery details: a saved address wins; otherwise use any
+      // explicit fields the client sent; otherwise fall back to the user's
+      // default address. The chosen values are snapshotted onto the order.
+      let contactName = input.contactName ?? null;
+      let contactPhone = input.contactPhone ?? null;
+      let addressLine = input.addressLine ?? null;
+      if (input.addressId) {
+        const addr = await tx.address.findFirst({ where: { id: input.addressId, userId } });
+        if (!addr) throw BadRequest('Delivery address not found');
+        contactName = addr.contactName;
+        contactPhone = addr.contactPhone;
+        addressLine = formatAddressLine(addr);
+      } else if (!addressLine) {
+        const def = await tx.address.findFirst({ where: { userId, isDefault: true } });
+        if (def) {
+          contactName = def.contactName;
+          contactPhone = def.contactPhone;
+          addressLine = formatAddressLine(def);
+        }
+      }
+
+      const { deliveryFeeCents, taxCents, totalCents } = computeBill(subtotalCents);
 
       const order = await tx.order.create({
         data: {
@@ -136,9 +153,9 @@ export const ordersService = {
           totalCents,
           currency: 'INR',
           storeName: cart.store.name,
-          contactName: input.contactName ?? null,
-          contactPhone: input.contactPhone ?? null,
-          addressLine: input.addressLine ?? null,
+          contactName,
+          contactPhone,
+          addressLine,
           items: { create: itemsData },
         },
         include: { items: true },

@@ -1,5 +1,6 @@
 import { prisma } from '../../config/db';
 import { BadRequest, NotFound } from '../../lib/errors';
+import { computeBill } from '../../lib/pricing';
 import type { AddItemInput } from './cart.schemas';
 
 interface CartItemView {
@@ -18,7 +19,10 @@ interface CartView {
   id: number | null;
   storeId: number;
   items: CartItemView[];
-  totalCents: number;
+  totalCents: number; // item subtotal
+  deliveryFeeCents: number;
+  taxCents: number;
+  grandTotalCents: number; // subtotal + delivery + tax — the amount payable
 }
 
 // Cart items join through Offer → CatalogProduct for name/image/price/stock.
@@ -46,7 +50,9 @@ export const cartService = {
       where: { userId_storeId: { userId, storeId } },
       include: { items: { include: cartItemInclude, orderBy: { createdAt: 'asc' } } },
     });
-    if (!cart) return { id: null, storeId, items: [], totalCents: 0 };
+    if (!cart) {
+      return { id: null, storeId, items: [], totalCents: 0, deliveryFeeCents: 0, taxCents: 0, grandTotalCents: 0 };
+    }
 
     const items: CartItemView[] = cart.items.map((item) => ({
       id: item.id,
@@ -61,7 +67,21 @@ export const cartService = {
     }));
     const totalCents = items.reduce((sum, item) => sum + item.lineTotalCents, 0);
 
-    return { id: cart.id, storeId, items, totalCents };
+    // Same bill math the order uses, so the cart/checkout total is authoritative.
+    const bill =
+      items.length > 0
+        ? computeBill(totalCents)
+        : { deliveryFeeCents: 0, taxCents: 0, totalCents: 0 };
+
+    return {
+      id: cart.id,
+      storeId,
+      items,
+      totalCents,
+      deliveryFeeCents: bill.deliveryFeeCents,
+      taxCents: bill.taxCents,
+      grandTotalCents: bill.totalCents,
+    };
   },
 
   async addItem(userId: number, input: AddItemInput): Promise<CartView> {

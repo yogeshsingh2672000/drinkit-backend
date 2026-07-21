@@ -19,7 +19,7 @@ function ttlToDate(ttl: string): Date {
   return new Date(now + n * mult);
 }
 
-interface UserRow {
+export interface UserRow {
   id: number;
   email: string;
   fullName: string;
@@ -29,7 +29,7 @@ interface UserRow {
   ageVerifiedAt?: Date | null;
 }
 
-function publicUser(u: UserRow) {
+export function publicUser(u: UserRow) {
   return {
     id: u.id,
     email: u.email,
@@ -42,9 +42,9 @@ function publicUser(u: UserRow) {
 }
 
 /** Legal drinking age enforced by the app's age gate. */
-const MIN_AGE = 21;
+export const MIN_AGE = 21;
 
-function ageFromDob(dob: Date): number {
+export function ageFromDob(dob: Date): number {
   const now = new Date();
   let age = now.getUTCFullYear() - dob.getUTCFullYear();
   const monthDelta = now.getUTCMonth() - dob.getUTCMonth();

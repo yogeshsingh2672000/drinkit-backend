@@ -6,6 +6,9 @@ const orderStatus = z.enum(['placed', 'confirmed', 'out_for_delivery', 'delivere
 export const createOrderSchema = z.object({
   storeId: z.number().int().positive(),
   paymentMethod: z.enum(['cod', 'mock_online']).default('cod'),
+  // Preferred: reference a saved address; the server snapshots it onto the order.
+  addressId: z.number().int().positive().optional(),
+  // Fallback for ad-hoc delivery details when no saved address is used.
   contactName: z.string().trim().max(120).optional(),
   contactPhone: z.string().trim().max(30).optional(),
   addressLine: z.string().trim().max(500).optional(),

@@ -45,8 +45,33 @@ model User {
   refreshTokens RefreshToken[]
   orders        Order[]
   reviews       Review[]
+  addresses     Address[]
 
   @@map("users")
+}
+
+/// A customer's saved delivery address. The order snapshots the chosen address
+/// into its own contact/address columns, so an address can be edited or removed
+/// later without altering historical orders.
+model Address {
+  id           Int      @id @default(autoincrement())
+  userId       Int      @map("user_id")
+  label        String?
+  contactName  String   @map("contact_name")
+  contactPhone String   @map("contact_phone")
+  line1        String
+  line2        String?
+  city         String
+  state        String?
+  pincode      String
+  isDefault    Boolean  @default(false) @map("is_default")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("addresses")
 }
 
 model Store {

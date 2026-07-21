@@ -1,6 +1,7 @@
 import { prisma } from '../src/config/db';
 import { hashPassword } from '../src/lib/password';
 import { recalcCatalogAggregates } from '../src/lib/catalogAggregates';
+import { computeBill } from '../src/lib/pricing';
 
 /** Rupees → paise (all money is stored as integer paise). */
 const rupees = (n: number) => Math.round(n * 100);
@@ -54,16 +55,52 @@ async function main() {
   // The test customer is age-verified (born 1994) so checkout works out of the box.
   const customer = await prisma.user.upsert({
     where: { email: 'customer@drinkit.dev' },
-    update: { dateOfBirth: new Date('1994-05-20T00:00:00.000Z'), ageVerifiedAt: new Date() },
+    update: {
+      phone: '+91 90000 00000',
+      dateOfBirth: new Date('1994-05-20T00:00:00.000Z'),
+      ageVerifiedAt: new Date(),
+    },
     create: {
       email: 'customer@drinkit.dev',
       passwordHash: await hashPassword('customer12345'),
       fullName: 'Test Customer',
+      phone: '+91 90000 00000',
       role: 'customer',
       dateOfBirth: new Date('1994-05-20T00:00:00.000Z'),
       ageVerifiedAt: new Date(),
     },
   });
+
+  // Saved delivery addresses for the test customer (checkout works out of the box).
+  if ((await prisma.address.count({ where: { userId: customer.id } })) === 0) {
+    await prisma.address.createMany({
+      data: [
+        {
+          userId: customer.id,
+          label: 'Home',
+          contactName: 'Test Customer',
+          contactPhone: '+91 90000 00000',
+          line1: '221B Baker Street',
+          line2: 'Indiranagar',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560001',
+          isDefault: true,
+        },
+        {
+          userId: customer.id,
+          label: 'Work',
+          contactName: 'Test Customer',
+          contactPhone: '+91 90000 00000',
+          line1: 'Prestige Atlanta, 4th Floor',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560008',
+          isDefault: false,
+        },
+      ],
+    });
+  }
 
   // --- Stores (sellers) ---
   const storeDefs = [
@@ -188,7 +225,7 @@ async function main() {
           currency: 'INR',
         };
       });
-      const deliveryFeeCents = subtotalCents >= 50_000 ? 0 : 4_900;
+      const { deliveryFeeCents, taxCents, totalCents } = computeBill(subtotalCents);
       await prisma.order.create({
         data: {
           userId: customer.id,
@@ -197,8 +234,8 @@ async function main() {
           paymentMethod: 'cod',
           subtotalCents,
           deliveryFeeCents,
-          taxCents: 0,
-          totalCents: subtotalCents + deliveryFeeCents,
+          taxCents,
+          totalCents,
           currency: 'INR',
           storeName: store.name,
           contactName: 'Test Customer',
